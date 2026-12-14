@@ -1,6 +1,9 @@
 local vim = vim
 
 require("oil").setup({
+	adapters = {
+		["metabase://"] = "metabase",
+	},
 	-- Oil will take over directory buffers (e.g. `vim .` or `:e src/`)
 	-- Set to false if you want some other plugin (e.g. netrw) to open when you edit directories.
 	default_file_explorer = true,
@@ -85,7 +88,13 @@ require("oil").setup({
 		["gs"] = "actions.change_sort",
 		["gx"] = "actions.open_external",
 		["g."] = "actions.toggle_hidden",
-		["g\\"] = "actions.toggle_trash",
+		["g\\"] = function()
+			if vim.api.nvim_buf_get_name(0):match("^metabase://") then
+				vim.notify("The Metabase Oil browser is read-only; trash is not supported.", vim.log.levels.WARN)
+				return
+			end
+			require("oil.actions").toggle_trash.callback()
+		end,
 	},
 	-- True will disable any custoom maps above.
 	use_default_keymaps = false,

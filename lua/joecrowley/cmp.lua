@@ -3,6 +3,34 @@ local ls = require("luasnip")
 
 require("luasnip/loaders/from_vscode").lazy_load()
 
+local sql_keywords = {
+	"ADD", "ALL", "ALTER", "AND", "ANY", "AS", "ASC", "BETWEEN", "BY", "CASE", "CAST", "CHECK",
+	"COLUMN", "CONSTRAINT", "CREATE", "CROSS", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP",
+	"DATABASE", "DEFAULT", "DELETE", "DESC", "DISTINCT", "DROP", "ELSE", "END", "EXCEPT", "EXISTS",
+	"FALSE", "FETCH", "FILTER", "FIRST", "FOLLOWING", "FOR", "FOREIGN", "FROM", "FULL", "FUNCTION",
+	"GRANT", "GROUP", "HAVING", "ILIKE", "IN", "INDEX", "INNER", "INSERT", "INTERSECT", "INTO",
+	"IS", "JOIN", "KEY", "LATERAL", "LEFT", "LIKE", "LIMIT", "NOT", "NULL", "OFFSET", "ON", "OR",
+	"ORDER", "OUTER", "OVER", "PARTITION", "PRECEDING", "PRIMARY", "RANGE", "REFERENCES", "RETURNING",
+	"RIGHT", "ROLLBACK", "ROW", "ROWS", "SELECT", "SET", "TABLE", "THEN", "TIES", "TRUE", "UNBOUNDED",
+	"UNION", "UNIQUE", "UPDATE", "USING", "VALUES", "WHEN", "WHERE", "WINDOW", "WITH",
+}
+
+cmp.register_source("sql_keywords", {
+	is_available = function()
+		return vim.bo.filetype == "sql"
+	end,
+	complete = function(_, _, callback)
+		local items = {}
+		for _, keyword in ipairs(sql_keywords) do
+			items[#items + 1] = {
+				label = keyword,
+				kind = vim.lsp.protocol.CompletionItemKind.Keyword,
+			}
+		end
+		callback({ items = items, isIncomplete = false })
+	end,
+})
+
 local check_backspace = function()
 	local col = vim.fn.col "." - 1
 	return col == 0 or vim.fn.getline("."):sub(col, col):match "%s"
@@ -119,6 +147,7 @@ cmp.setup {
 				nvim_lsp = "[LSP]",
 				nvim_lua = "[NVIM_LUA]",
 				luasnip = "[Snippet]",
+				sql_keywords = "[SQL]",
 				buffer = "[Buffer]",
 				path = "[Path]",
 			})[entry.source.name]
@@ -128,6 +157,7 @@ cmp.setup {
 	sources = {
 		{ name = "nvim_lsp_signature_help" },
 		{ name = "nvim_lsp" },
+		{ name = "sql_keywords" },
 		{ name = "nvim_lua" },
 		{ name = "luasnip" },
 		{ name = "buffer" },

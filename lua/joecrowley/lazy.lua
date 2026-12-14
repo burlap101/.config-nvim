@@ -89,4 +89,9 @@ require("lazy").setup({
             move_cursor_key = nil,
         },
     },
+}, {
+    git = {
+        -- Avoid Git's configured HTTPS-to-SSH rewrite for plugin clones.
+        url_format = "https://github.com:443/%s.git",
+    },
 })
