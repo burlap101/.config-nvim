@@ -57,7 +57,12 @@ require("lazy").setup({
             }
         }
     },
-
+    {
+        "AlexandrosAlexiou/kotlin.nvim",
+        ft = { "kotlin" },
+        dependencies = { "mason.nvim", "mason-lspconfig.nvim", "oil.nvim", "trouble.nvim" },
+        opts = {},
+    },
 
     -- Themes
     'folke/tokyonight.nvim',
