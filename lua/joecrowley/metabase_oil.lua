@@ -115,6 +115,25 @@ function M.list(url, _, callback)
 	list_collection(url, collection_id, callback)
 end
 
+function M.list_collection(collection_id, callback)
+	list_collection("metabase://root/", collection_id, function(err, oil_entries)
+		if err then
+			callback(err)
+			return
+		end
+
+		local entries = {}
+		for _, oil_entry in ipairs(oil_entries) do
+			table.insert(entries, {
+				name = oil_entry[2],
+				type = oil_entry[3],
+				meta = oil_entry[FIELD_META],
+			})
+		end
+		callback(nil, entries)
+	end)
+end
+
 function M.is_modifiable()
 	return false
 end

@@ -8,3 +8,10 @@ vim.keymap.set("n", "<leader>mr", run_metabase_query, {
 	buffer = true,
 	desc = "Metabase: Run SQL against XTDB",
 })
+
+vim.keymap.set("n", "<leader>mq", function()
+	require("joecrowley.metabase").run_question({})
+end, {
+	buffer = true,
+	desc = "Metabase: Run saved question with parameters",
+})

@@ -30,7 +30,7 @@ nnoremap("<leader>pf", function()
 end)
 
 nnoremap("<leader>ps", function()
-	telescope_builtin.grep_string { search = vim.fn.input("Grep for > "), hidden = true}
+	require("joecrowley.telescope_git_grep").grep_string()
 end)
 
 nnoremap("<leader>pk", function()

@@ -171,6 +171,12 @@ local function fetch_native_question(item_id, callback)
 	end)
 end
 
+function M.preview_item(item_id, callback)
+	fetch_native_question(item_id, function(_, sql, _, error_message)
+		callback(sql, error_message)
+	end)
+end
+
 ---Load a Metabase card or report that the selected item type is unsupported.
 ---@param bufnr integer Target normal buffer.
 ---@param model string Metabase collection item model.
@@ -402,16 +408,15 @@ local function set_results_wrap(window, buffer, wrap)
 		restore_results_wrap(window)
 		state = nil
 	end
-	if not wrap then
-		restore_results_wrap(window)
-		return
-	end
 	if state then
-		vim.wo[window].wrap = true
+		vim.wo[window].wrap = wrap
 		return
 	end
 
 	local previous = vim.wo[window].wrap
+	if previous == wrap then
+		return
+	end
 	local autocmd = vim.api.nvim_create_autocmd("BufWinLeave", {
 		buffer = buffer,
 		callback = function()
@@ -434,7 +439,7 @@ local function set_results_wrap(window, buffer, wrap)
 		previous = previous,
 		autocmd = autocmd,
 	}
-	vim.wo[window].wrap = true
+	vim.wo[window].wrap = wrap
 end
 
 local function open_results_buffer(lines, filetype, wrap)
@@ -534,12 +539,23 @@ local function display_query_error(message, submitted_sql)
 
 	local decoded_ok, response = pcall(vim.json.decode, message)
 	if decoded_ok then
+		local response_object
 		if type(response) == "table" and message:match("^%s*{") then
-			response.submittedSql = submitted_sql
+			response_object = response
 		else
-			response = { response = response, submittedSql = submitted_sql }
+			response_object = { response = response }
 		end
-		message = vim.json.encode(response)
+
+		response_object.submittedSql = nil
+		local encoded_response = vim.json.encode(response_object)
+		local separator = encoded_response:sub(-2, -2) == "{" and "" or ","
+		-- Append manually because JSON object key order is not guaranteed by the encoder.
+		message = encoded_response:sub(1, -2)
+			.. separator
+			.. vim.json.encode("submittedSql")
+			.. ":"
+			.. vim.json.encode(submitted_sql == nil and vim.NIL or submitted_sql)
+			.. "}"
 		open_results_buffer(vim.split(message, "\n", { plain = true }), "json", true)
 		return
 	end
@@ -756,15 +772,11 @@ local function handle_database_list(result, sql, profile)
 
 	local candidates = {}
 	for _, database in ipairs(databases) do
-		local engine = tostring(database.engine or ""):lower()
-		local name = tostring(database.name or ""):lower()
-		if engine:find("xtdb", 1, true) or name:find("xtdb", 1, true) then
-			table.insert(candidates, database)
-		end
+        table.insert(candidates, database)
 	end
 
 	if #candidates == 0 then
-		notify_error("No XTDB database found. Set vim.g.metabase_xtdb_database_id to its Metabase database ID.")
+		notify_error("No database found. Set vim.g.metabase_database_id to its Metabase database ID.")
 		return
 	end
 
@@ -773,11 +785,15 @@ local function handle_database_list(result, sql, profile)
 		return
 	end
 
+    table.sort(candidates, function(a, b)
+        return a.id < b.id
+    end)
+
 	local choices = {}
 	for _, database in ipairs(candidates) do
 		table.insert(choices, string.format("%s (ID %s)", database.name, database.id))
 	end
-	vim.ui.select(choices, { prompt = "Choose XTDB database:" },
+	vim.ui.select(choices, { prompt = "Choose database:" },
 		make_database_selection_handler(sql, profile, candidates))
 end
 
@@ -804,10 +820,10 @@ end
 ---@param profile string Name of the configured mb profile.
 ---@return nil
 local function find_database(sql, profile)
-	if vim.g.metabase_xtdb_database_id ~= nil then
-		local database_id = tonumber(vim.g.metabase_xtdb_database_id)
+	if vim.g.metabase_database_id ~= nil then
+		local database_id = tonumber(vim.g.metabase_database_id)
 		if not database_id then
-			notify_error("vim.g.metabase_xtdb_database_id must be a numeric Metabase database ID.")
+			notify_error("vim.g.metabase_database_id must be a numeric Metabase database ID.")
 			return
 		end
 		run_query(sql, database_id, profile)
@@ -818,6 +834,221 @@ local function find_database(sql, profile)
 	vim.system({ "mb", "db", "list", "--json", "--fields=id,name,engine", "--profile", profile }, {
 		text = true,
 	}, make_database_list_handler(sql, profile))
+end
+
+local function native_query_template_tags(dataset_query)
+	local tags
+	if type(dataset_query.native) == "table" then
+		tags = dataset_query.native["template-tags"]
+	end
+	for _, stage in ipairs(dataset_query.stages or {}) do
+		if type(stage) == "table" and stage["lib/type"] == "mbql.stage/native" then
+			tags = stage["template-tags"] or tags
+			break
+		end
+	end
+	if type(tags) ~= "table" then
+		return {}
+	end
+
+	local parameters = {}
+	for key, tag in pairs(tags) do
+		if type(tag) == "table" then
+			local name = tag.name or (type(key) == "string" and key)
+			local tag_type = tag.type
+			if type(name) == "string"
+				and (tag_type == "dimension" or tag_type == "text" or tag_type == "number"
+					or tag_type == "date" or tag_type == "boolean")
+			then
+				local parameter_tag = vim.deepcopy(tag)
+				parameter_tag.name = name
+				table.insert(parameters, parameter_tag)
+			end
+		end
+	end
+	table.sort(parameters, function(left, right)
+		return left.name < right.name
+	end)
+	return parameters
+end
+
+local function parameter_template_tag_name(parameter)
+	local target = type(parameter) == "table" and parameter.target
+	local target_ref = type(target) == "table" and target[2]
+	if type(target_ref) == "table" and target_ref[1] == "template-tag" then
+		return target_ref[2]
+	end
+end
+
+local function parameter_definition(card, tag)
+	for _, parameter in ipairs(card.parameters or {}) do
+		if parameter_template_tag_name(parameter) == tag.name
+			or (tag.id ~= nil and parameter.id == tag.id)
+		then
+			return parameter
+		end
+	end
+end
+
+local function parameter_type(tag, definition)
+	if definition and type(definition.type) == "string" then
+		return definition.type
+	end
+	if type(tag["widget-type"]) == "string" then
+		return tag["widget-type"]
+	end
+	return ({
+		text = "category",
+		number = "number/=",
+		date = "date/single",
+		boolean = "boolean/=",
+	})[tag.type]
+end
+
+local function resolve_question_parameters(card, args)
+	local tags = native_query_template_tags(card.dataset_query)
+	local definitions = {}
+	local by_name = {}
+	local tags_by_name = {}
+	for _, tag in ipairs(tags) do
+		if by_name[tag.name] then
+			return nil, "The saved Metabase question has duplicate parameter tags named " .. tag.name .. "."
+		end
+		tags_by_name[tag.name] = tag
+		local stored = parameter_definition(card, tag)
+		local param_type = parameter_type(tag, stored)
+		local parameter_id = stored and stored.id
+		if parameter_id == nil or parameter_id == vim.NIL then
+			parameter_id = tag.id
+		end
+		if parameter_id == nil or parameter_id == vim.NIL then
+			return nil, "Could not determine the Metabase parameter id for " .. tag.name .. "."
+		end
+		local target = stored and stored.target
+		if type(target) ~= "table" then
+			local target_type = tag.type == "dimension" and "dimension" or "variable"
+			target = { target_type, { "template-tag", tag.name } }
+		end
+		if type(param_type) ~= "string" then
+			return nil, "Could not determine the Metabase parameter type for " .. tag.name .. "."
+		end
+
+		local definition = {
+			id = parameter_id,
+			name = tag.name,
+			label = tag["display-name"] or tag.name,
+			default = tag.default,
+			type = param_type,
+			target = target,
+		}
+		table.insert(definitions, definition)
+		by_name[tag.name] = definition
+	end
+
+	for _, stored in ipairs(card.parameters or {}) do
+		if type(stored) == "table" then
+			local name = parameter_template_tag_name(stored)
+			local target = stored.target
+			if type(name) == "string"
+				and type(target) == "table"
+				and (target[1] == "variable" or target[1] == "dimension")
+				and not by_name[name]
+			then
+				local tag = tags_by_name[name]
+				local id = stored.id or (tag and tag.id)
+				local param_type = parameter_type(tag or {}, stored)
+				if id == nil or id == vim.NIL then
+					return nil, "Could not determine the Metabase parameter id for " .. name .. "."
+				end
+				if type(param_type) ~= "string" then
+					return nil, "Could not determine the Metabase parameter type for " .. name .. "."
+				end
+				local definition = {
+					id = id,
+					name = name,
+					label = tag and (tag["display-name"] or tag.name) or name,
+					default = tag and tag.default,
+					type = param_type,
+					target = target,
+				}
+				table.insert(definitions, definition)
+				by_name[name] = definition
+			end
+		end
+	end
+	table.sort(definitions, function(left, right)
+		return left.name < right.name
+	end)
+
+	local values = {}
+	for _, arg in ipairs(args) do
+		local name, value = arg:match("^([^=]+)=(.*)$")
+		if not name then
+			return nil, "Expected parameter arguments in name=value form."
+		end
+		if not by_name[name] then
+			local available = vim.tbl_keys(by_name)
+			table.sort(available)
+			local suffix = #available > 0 and (" Available parameters: " .. table.concat(available, ", ") .. ".") or ""
+			return nil, "Unknown Metabase parameter: " .. name .. "." .. suffix
+		end
+		if values[name] ~= nil then
+			return nil, "Metabase parameter was supplied more than once: " .. name .. "."
+		end
+		values[name] = value
+	end
+
+	if #args > 0 and #args ~= #definitions then
+		local missing = {}
+		for _, definition in ipairs(definitions) do
+			if values[definition.name] == nil then
+				table.insert(missing, definition.name)
+			end
+		end
+		return nil, "Supply every parameter or none; missing: " .. table.concat(missing, ", ") .. "."
+	end
+
+	if #args == 0 then
+		for _, definition in ipairs(definitions) do
+			values[definition.name] = vim.fn.input(definition.label .. ": ", tostring(definition.default or ""))
+		end
+	end
+
+	local parameters = {}
+	for _, definition in ipairs(definitions) do
+		table.insert(parameters, {
+			id = definition.id,
+			type = definition.type,
+			target = definition.target,
+			value = values[definition.name],
+		})
+	end
+	return parameters
+end
+
+local function run_saved_question_query(card_id, sql, parameters, profile)
+	local args = {
+		"mb",
+		"card",
+		"query",
+		tostring(card_id),
+		"--json",
+		"--full",
+		"--max-bytes=1048576",
+		"--profile",
+		profile,
+	}
+	if #parameters > 0 then
+		vim.list_extend(args, { "--parameters", vim.json.encode(parameters) })
+	end
+
+	local generation = show_query_pending()
+	local ok, process_or_error = pcall(vim.system, args, { text = true }, function(result)
+		on_query_complete(result, sql, generation)
+	end)
+	if not ok then
+		on_query_complete({ code = 127, stdout = "", stderr = tostring(process_or_error) }, sql, generation)
+	end
 end
 
 ---Run the entire current SQL buffer through mb and display the returned rows.
@@ -834,6 +1065,39 @@ function M.run()
 	find_database(sql, profile)
 end
 
+---Run the current saved Metabase question with native template-tag parameters.
+---@param args? string[] name=value arguments; prompt for all values when omitted.
+---@return nil
+function M.run_question(args)
+	local bufnr = vim.api.nvim_get_current_buf()
+	local state = question_buffers[bufnr]
+	if not state or not vim.api.nvim_buf_is_valid(bufnr) then
+		notify_error("This command only works in a saved Metabase question buffer.")
+		return
+	end
+
+	local sql = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
+	if sql ~= state.sql then
+		notify_error("Save the Metabase question before running it with parameters.")
+		return
+	end
+
+	local card_id = state.card.id or vim.b[bufnr].metabase_question_id
+	if not card_id then
+		notify_error("The saved Metabase question has no identifier.")
+		return
+	end
+
+	local parameters, parameter_error = resolve_question_parameters(state.card, args or {})
+	if not parameters then
+		notify_error(parameter_error)
+		return
+	end
+
+	local profile = tostring(vim.g.metabase_profile or "default")
+	run_saved_question_query(card_id, sql, parameters, profile)
+end
+
 ---Open the virtual Metabase collection browser in Oil.
 ---@return nil
 function M.browse()
@@ -842,6 +1106,12 @@ end
 
 vim.api.nvim_create_user_command("MetabaseRun", M.run, {
 	desc = "Run this SQL buffer against XTDB with the Metabase CLI",
+})
+vim.api.nvim_create_user_command("MetabaseRunQuestion", function(opts)
+	M.run_question(opts.fargs)
+end, {
+	desc = "Run the saved Metabase question with template-tag parameters",
+	nargs = "*",
 })
 vim.api.nvim_create_user_command("MetabaseBrowse", M.browse, {
 	desc = "Browse Metabase collections and questions in Oil",
