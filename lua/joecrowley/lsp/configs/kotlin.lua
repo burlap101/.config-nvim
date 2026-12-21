@@ -1,0 +1,2 @@
+-- kotlin-lsp is started and configured by kotlin.nvim (see lazy.lua).
+-- Excluded from mason-lspconfig automatic_enable in lsp/init.lua.

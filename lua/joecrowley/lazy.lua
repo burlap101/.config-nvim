@@ -1,4 +1,5 @@
 require("lazy").setup({
+    { "folke/lazy.nvim", branch = "stable" },
     {
         'TimUntersberger/neogit',
         dependencies = 'nvim-lua/plenary.nvim'
@@ -12,7 +13,7 @@ require("lazy").setup({
             "debugloop/telescope-undo.nvim",
         },
     },
-    { 'nvim-treesitter/nvim-treesitter', build = ":TSUpdate" },
+    { 'nvim-treesitter/nvim-treesitter', build = ":TSUpdate", branch = "master" },
     --'nvim-treesitter/playground',
     --'p00f/nvim-ts-rainbow',
     'Pocco81/auto-save.nvim',
@@ -29,6 +30,7 @@ require("lazy").setup({
     'neovim/nvim-lspconfig',
     {
         'creativenull/efmls-configs-nvim',
+        branch = 'main',
         version = 'v1.x.x', -- version is optional, but recommended
         dependencies = { 'neovim/nvim-lspconfig' },
     },
@@ -57,7 +59,12 @@ require("lazy").setup({
             }
         }
     },
-
+    {
+        "AlexandrosAlexiou/kotlin.nvim",
+        ft = { "kotlin" },
+        dependencies = { "mason.nvim", "mason-lspconfig.nvim", "oil.nvim", "folke/trouble.nvim" },
+        opts = {},
+    },
 
     -- Themes
     'folke/tokyonight.nvim',
@@ -92,6 +99,7 @@ require("lazy").setup({
 }, {
     git = {
         -- Avoid Git's configured HTTPS-to-SSH rewrite for plugin clones.
+        -- Bypass the global HTTPS-to-SSH rewrite for public GitHub clones.
         url_format = "https://github.com:443/%s.git",
     },
 })
