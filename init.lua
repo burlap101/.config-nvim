@@ -32,19 +32,30 @@ vim.opt.colorcolumn = "120"
 vim.g.mapleader = " "
 
 local lazypath = vim.fn.stdpath("data") .. "/lazy/lazy.nvim"
-if not vim.loop.fs_stat(lazypath) then
-	vim.fn.system({
+local lazyentrypoint = lazypath .. "/lua/lazy/init.lua"
+if not vim.uv.fs_stat(lazyentrypoint) then
+	if vim.uv.fs_stat(lazypath) then
+		error(("Found an incomplete lazy.nvim installation at %s"):format(lazypath))
+	end
+	vim.fn.mkdir(vim.fn.fnamemodify(lazypath, ":h"), "p")
+	local output = vim.fn.system({
 		"git",
 		"clone",
 		"--filter=blob:none",
-		"https://github.com/folke/lazy.nvim.git",
+		"--depth=1",
+		"--single-branch",
 		"--branch=stable", -- latest stable release
+		-- Bypass the global HTTPS-to-SSH rewrite for public GitHub clones.
+		"https://github.com:443/folke/lazy.nvim.git",
 		lazypath,
 	})
+	if vim.v.shell_error ~= 0 then
+		error(("Failed to install lazy.nvim: %s"):format(output))
+	end
+	if not vim.uv.fs_stat(lazyentrypoint) then
+		error(("lazy.nvim clone completed without creating %s"):format(lazyentrypoint))
+	end
 end
 vim.opt.rtp:prepend(lazypath)
---
-
 
 require('joecrowley')
--- end
