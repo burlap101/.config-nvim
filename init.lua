@@ -46,6 +46,7 @@ if not vim.uv.fs_stat(lazyentrypoint) then
 		"--single-branch",
 		"--branch=stable", -- latest stable release
 		-- Bypass the global HTTPS-to-SSH rewrite for public GitHub clones.
+        -- This exists due to Synergy .ssh/config rewrites.
 		"https://github.com:443/folke/lazy.nvim.git",
 		lazypath,
 	})
