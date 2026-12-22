@@ -15,21 +15,32 @@ local ITEM_TYPES = {
 	dashboard = { icon = "󰕮", label = "dashboard" },
 }
 
+---Resolve display metadata for a Metabase entry's model type.
+---@param entry table Telescope entry with Metabase metadata.
+---@return table Icon and human-readable model label.
 local function item_type(entry)
 	local model = entry.meta.metabase_model
 	return ITEM_TYPES[model] or { icon = "󰈙", label = model }
 end
 
+---Format an entry for display in the Metabase picker.
+---@param entry table Telescope entry with path and Metabase metadata.
+---@return string Display text.
 local function display_name(entry)
 	local kind = item_type(entry)
 	return string.format("%s %s [%s] [%s]", kind.icon, entry.path, kind.label, entry.meta.metabase_id)
 end
 
+---Recursively collect entries from the Metabase collection tree.
+---@param callback fun(err: string|nil, entries: table[]|nil): nil Receives all entries or an error.
+---@return nil
 local function collect_items(callback)
 	local entries = {}
 	local visited = {}
 	local pending = { { id = "root", path = "" } }
 
+	---Visit the next pending collection and append its children.
+	---@return nil
 	local function fetch_next()
 		local collection = table.remove(pending)
 		if not collection then
@@ -68,6 +79,8 @@ local function collect_items(callback)
 	fetch_next()
 end
 
+---Create a previewer that displays card SQL or item metadata.
+---@return table Telescope buffer previewer.
 local function make_previewer()
 	return previewers.new_buffer_previewer({
 		title = "Metabase preview",
@@ -107,6 +120,9 @@ local function make_previewer()
 	})
 end
 
+---Open a selected question or collection in its corresponding browser.
+---@param item table Selected Metabase entry.
+---@return nil
 local function open_entry(item)
 	local model = item.meta.metabase_model
 	local item_id = item.meta.metabase_id
@@ -121,6 +137,8 @@ local function open_entry(item)
 	metabase.open_item(buffer, model, item_id)
 end
 
+---Open the Telescope picker for searchable Metabase collections and questions.
+---@return nil
 function M.search()
 	local active = vim.env.METABASE_ENV_ACTIVE
 	if not active or active == "" or active == "0" then

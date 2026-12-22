@@ -8,6 +8,10 @@ local function notify_error(message)
 	vim.notify(message, vim.log.levels.ERROR, { title = "Metabase" })
 end
 
+---Write a status message to Neovim's command line.
+---@param message string Text to display.
+---@param highlight? string Highlight group for the message.
+---@return nil
 local function echo_command_message(message, highlight)
 	vim.api.nvim_echo({ { message, highlight or "None" } }, false, {})
 end
@@ -120,6 +124,7 @@ end
 ---Set a buffer's contents and options for an unsupported Metabase item.
 ---@param bufnr integer Buffer to display the unsupported-format message in.
 ---@param message string Message to display and notify.
+---@param level? integer Notification severity.
 ---@return nil
 local function show_unsupported_item(bufnr, message, level)
 	if not vim.api.nvim_buf_is_valid(bufnr) then
@@ -135,6 +140,10 @@ local function show_unsupported_item(bufnr, message, level)
 	vim.notify(message, level or vim.log.levels.WARN, { title = "Metabase" })
 end
 
+---Fetch and validate a saved native SQL question through the mb CLI.
+---@param item_id string|integer Metabase card identifier.
+---@param callback fun(card: table|nil, sql: string|nil, update_query: fun(string): table|nil, error_message: string|nil, error_level: integer|nil): nil Receives the question or a failure.
+---@return nil
 local function fetch_native_question(item_id, callback)
 	M.run_cli({ "card", "get", tostring(item_id), "--json", "--full" }, nil, function(result)
 		if result.code ~= 0 then
@@ -171,6 +180,10 @@ local function fetch_native_question(item_id, callback)
 	end)
 end
 
+---Fetch a question's SQL for use in a preview.
+---@param item_id string|integer Metabase card identifier.
+---@param callback fun(sql: string|nil, error_message: string|nil): nil Receives SQL or a failure.
+---@return nil
 function M.preview_item(item_id, callback)
 	fetch_native_question(item_id, function(_, sql, _, error_message)
 		callback(sql, error_message)
@@ -188,6 +201,9 @@ function M.open_item(bufnr, model, item_id, on_complete)
 		vim.b[bufnr].metabase_managed = true
 	end
 
+		---Finish loading the buffer and run its completion callback or set its filetype.
+		---@param filetype? string Filetype to assign to the loaded buffer.
+		---@return nil
 	local function finish_read(filetype)
 		if on_complete then
 			on_complete(filetype)
@@ -388,6 +404,9 @@ local query_generation = 0
 local active_spinner_generation
 local query_spinner_timer
 
+---Restore a results window's wrap option and remove its buffer-leave autocmd.
+---@param window integer Window whose prior wrap setting should be restored.
+---@return nil
 local function restore_results_wrap(window)
 	local state = results_wrap_states[window]
 	if not state then
@@ -402,6 +421,11 @@ local function restore_results_wrap(window)
 	results_wrap_states[window] = nil
 end
 
+---Set a results window's wrap option while preserving its previous setting.
+---@param window integer Window displaying the results.
+---@param buffer integer Results buffer associated with the window.
+---@param wrap boolean Whether wrapping should be enabled.
+---@return nil
 local function set_results_wrap(window, buffer, wrap)
 	local state = results_wrap_states[window]
 	if state and state.buffer ~= buffer then
@@ -442,6 +466,11 @@ local function set_results_wrap(window, buffer, wrap)
 	vim.wo[window].wrap = wrap
 end
 
+---Open or update the shared Metabase results split.
+---@param lines string[] Buffer lines to display.
+---@param filetype? string Optional filetype for the result buffer.
+---@param wrap? boolean Whether to enable wrapping in the results window.
+---@return integer buffer Buffer number used for the results.
 local function open_results_buffer(lines, filetype, wrap)
 	local is_json = filetype == "json"
 	local buffer = results_buffer
@@ -493,6 +522,9 @@ local function open_results_buffer(lines, filetype, wrap)
 	return buffer
 end
 
+---Stop the active query spinner if it belongs to the given generation.
+---@param generation? integer Query generation to stop.
+---@return nil
 local function stop_query_spinner(generation)
 	if generation and active_spinner_generation ~= generation then
 		return
@@ -505,6 +537,8 @@ local function stop_query_spinner(generation)
 	end
 end
 
+---Show a pending-query buffer and start its animated indicator.
+---@return integer generation Generation identifier for the pending query.
 local function show_query_pending()
 	query_generation = query_generation + 1
 	local generation = query_generation
@@ -531,6 +565,10 @@ local function show_query_pending()
 	return generation
 end
 
+---Render a query failure and include the submitted SQL when available.
+---@param message string Error text or JSON returned by mb.
+---@param submitted_sql? string SQL text that failed.
+---@return nil
 local function display_query_error(message, submitted_sql)
 	message = tostring(message or ""):gsub("\r\n", "\n"):gsub("\r", "\n"):gsub("%s+$", "")
 	if message == "" then
@@ -660,6 +698,9 @@ local function report_cli_failure(result, command)
 	notify_error(cli_failure_message(result, command))
 end
 
+---Choose a readable error message from an mb query result.
+---@param result { stdout: string, stderr: string, code: integer } Completed mb process result.
+---@return string
 local function query_failure_message(result)
 	for _, output in ipairs({ result.stdout, result.stderr }) do
 		if output and output:match("%S") and pcall(vim.json.decode, output) then
@@ -671,8 +712,12 @@ end
 
 ---Handle an mb query completion after returning to Neovim's main event loop.
 ---@param result { code: integer, stdout: string, stderr: string } Completed mb process result.
+---@param submitted_sql string|nil SQL text associated with the query.
+---@param generation integer Query generation used to ignore stale results.
 ---@return nil
 local function on_query_complete(result, submitted_sql, generation)
+	---Display the completed query result if it is still the active request.
+	---@return nil
 	---@return nil
 	local function display_query_result()
 		if generation ~= query_generation then
@@ -806,6 +851,7 @@ local function make_database_list_handler(sql, profile)
 	---@param result { code: integer, stdout: string, stderr: string } Completed mb process result.
 	---@return nil
 	local function on_database_list(result)
+		---Validate the database-list result and continue the SQL query workflow.
 		---@return nil
 		local function process_database_list()
 			handle_database_list(result, sql, profile)
@@ -836,6 +882,9 @@ local function find_database(sql, profile)
 	}, make_database_list_handler(sql, profile))
 end
 
+---Read supported template-tag definitions from a saved dataset query.
+---@param dataset_query table Saved Metabase dataset query.
+---@return table[] Template-tag definitions sorted by name.
 local function native_query_template_tags(dataset_query)
 	local tags
 	if type(dataset_query.native) == "table" then
@@ -872,6 +921,30 @@ local function native_query_template_tags(dataset_query)
 	return parameters
 end
 
+---Find template tags used only inside optional SQL blocks.
+---@param sql string Saved native SQL text.
+---@return table<string, boolean> Names of optional template tags.
+local function optional_template_tag_names(sql)
+	local optional_names = {}
+	local required_names = {}
+	local sql_without_optional_blocks = sql:gsub("%[%[(.-)%]%]", function(block)
+		for name in block:gmatch("{{%s*([%w_%-]+)%s*}}") do
+			optional_names[name] = true
+		end
+		return ""
+	end)
+	for name in sql_without_optional_blocks:gmatch("{{%s*([%w_%-]+)%s*}}") do
+		required_names[name] = true
+	end
+	for name in pairs(required_names) do
+		optional_names[name] = nil
+	end
+	return optional_names
+end
+
+---Extract the template-tag name from a Metabase parameter target.
+---@param parameter table Saved parameter definition.
+---@return string|nil
 local function parameter_template_tag_name(parameter)
 	local target = type(parameter) == "table" and parameter.target
 	local target_ref = type(target) == "table" and target[2]
@@ -880,6 +953,10 @@ local function parameter_template_tag_name(parameter)
 	end
 end
 
+---Find the saved parameter definition that corresponds to a template tag.
+---@param card table Saved Metabase card.
+---@param tag table Template-tag definition.
+---@return table|nil
 local function parameter_definition(card, tag)
 	for _, parameter in ipairs(card.parameters or {}) do
 		if parameter_template_tag_name(parameter) == tag.name
@@ -890,6 +967,10 @@ local function parameter_definition(card, tag)
 	end
 end
 
+---Resolve the query parameter type from a saved parameter or template tag.
+---@param tag table Template-tag definition.
+---@param definition? table Saved parameter definition.
+---@return string|nil
 local function parameter_type(tag, definition)
 	if definition and type(definition.type) == "string" then
 		return definition.type
@@ -905,8 +986,52 @@ local function parameter_type(tag, definition)
 	})[tag.type]
 end
 
-local function resolve_question_parameters(card, args)
+---Convert Metabase value/label pairs into selector items.
+---@param source table[] Values, optionally paired with display labels.
+---@return table[]|nil Selector items, or nil when no values are usable.
+local function make_parameter_options(source)
+	local options = {}
+	for _, item in ipairs(source) do
+		local value = item
+		local label
+		if type(item) == "table" then
+			value = item[1]
+			label = item[2]
+		end
+		if value ~= nil and value ~= vim.NIL then
+			table.insert(options, {
+				value = value,
+				label = tostring(label or value),
+			})
+		end
+	end
+	return #options > 0 and options or nil
+end
+
+---Read static-list selector values from a saved parameter definition.
+---@param parameter table|nil Saved parameter definition.
+---@return table[]|nil
+local function parameter_options(parameter)
+	if type(parameter) ~= "table" or parameter.values_source_type ~= "static-list" then
+		return nil
+	end
+	local config = parameter.values_source_config
+	local source = type(config) == "table" and config.values
+	if type(source) ~= "table" then
+		return nil
+	end
+	return make_parameter_options(source)
+end
+
+---Build parameter definitions and validate explicit name=value arguments.
+---@param card table Saved Metabase card.
+---@param args string[] Explicit parameter arguments.
+---@param sql string Saved native SQL used to identify optional parameters.
+---@return table[]|nil definitions Sorted definitions, or nil on error.
+---@return table|string values_or_error Caller values, or an error message.
+local function resolve_question_parameters(card, args, sql)
 	local tags = native_query_template_tags(card.dataset_query)
+	local optional_tags = optional_template_tag_names(sql)
 	local definitions = {}
 	local by_name = {}
 	local tags_by_name = {}
@@ -940,6 +1065,11 @@ local function resolve_question_parameters(card, args)
 			default = tag.default,
 			type = param_type,
 			target = target,
+			options = parameter_options(stored),
+			values_source_type = stored and stored.values_source_type,
+			values_source_config = stored and stored.values_source_config,
+			field_ref = tag.dimension,
+			optional = optional_tags[tag.name] == true,
 		}
 		table.insert(definitions, definition)
 		by_name[tag.name] = definition
@@ -970,6 +1100,11 @@ local function resolve_question_parameters(card, args)
 					default = tag and tag.default,
 					type = param_type,
 					target = target,
+					options = parameter_options(stored),
+					values_source_type = stored.values_source_type,
+					values_source_config = stored.values_source_config,
+					field_ref = tag and tag.dimension,
+					optional = optional_tags[name] == true,
 				}
 				table.insert(definitions, definition)
 				by_name[name] = definition
@@ -1008,24 +1143,267 @@ local function resolve_question_parameters(card, args)
 		return nil, "Supply every parameter or none; missing: " .. table.concat(missing, ", ") .. "."
 	end
 
-	if #args == 0 then
-		for _, definition in ipairs(definitions) do
-			values[definition.name] = vim.fn.input(definition.label .. ": ", tostring(definition.default or ""))
-		end
-	end
+	return definitions, values
+end
 
+---Serialize selected values as Metabase query parameter objects.
+---@param definitions table[] Resolved parameter definitions.
+---@param values table<string, any> Values keyed by template-tag name.
+---@return table[] Query parameter objects.
+local function build_question_parameters(definitions, values)
 	local parameters = {}
 	for _, definition in ipairs(definitions) do
-		table.insert(parameters, {
-			id = definition.id,
-			type = definition.type,
-			target = definition.target,
-			value = values[definition.name],
-		})
+		local value = values[definition.name]
+		if not (definition.optional and type(value) == "string" and value:match("^%s*$")) then
+			table.insert(parameters, {
+				id = definition.id,
+				type = definition.type,
+				target = definition.target,
+				value = value,
+			})
+		end
 	end
 	return parameters
 end
 
+---Find the returned column matching a configured card-source field reference.
+---@param columns table[] Column metadata from the source-card query.
+---@param field_ref table MBQL field reference from the saved parameter.
+---@return integer|nil One-based index when the reference is unambiguous.
+local function source_card_column_index(columns, field_ref)
+	if type(field_ref) ~= "table" then
+		return nil
+	end
+
+	local matches = {}
+	for index, column in ipairs(columns) do
+		if type(column) == "table" and type(column.field_ref) == "table"
+			and vim.deep_equal(column.field_ref, field_ref)
+		then
+			table.insert(matches, index)
+		end
+	end
+	if #matches == 1 then
+		return matches[1]
+	elseif #matches > 1 then
+		return nil
+	end
+
+	local reference = field_ref[2]
+	for index, column in ipairs(columns) do
+		if type(column) == "table"
+			and ((type(reference) == "number" and column.id == reference)
+				or (type(reference) == "string" and column.name == reference))
+		then
+			table.insert(matches, index)
+		end
+	end
+	return #matches == 1 and matches[1] or nil
+end
+
+---Build distinct selector options from a dynamic source-card query response.
+---@param definition table Parameter definition containing the source configuration.
+---@param response table Decoded source-card query response.
+---@return table[]|nil options Selector items, or nil when the response is invalid.
+---@return string|nil error_message Reason options could not be built.
+local function options_from_card_result(definition, response)
+	local data = type(response.data) == "table" and response.data
+	if type(data) ~= "table" or type(data.cols) ~= "table" or type(data.rows) ~= "table" then
+		return nil, "Metabase returned an unexpected dynamic parameter source query response."
+	end
+	if type(data.rows_truncated) == "number" and data.rows_truncated > 0 then
+		return nil, "Dynamic parameter source results were truncated for " .. definition.label .. "."
+	end
+
+	local config = definition.values_source_config
+	if type(config) ~= "table" then
+		return nil, "The dynamic values source is missing its field configuration for " .. definition.label .. "."
+	end
+	local value_index = source_card_column_index(data.cols, config.value_field)
+	if not value_index then
+		return nil, "Could not find the selected values column for " .. definition.label .. "."
+	end
+	local label_index
+	if config.label_field ~= nil then
+		label_index = source_card_column_index(data.cols, config.label_field)
+		if not label_index then
+			return nil, "Could not find the selected labels column for " .. definition.label .. "."
+		end
+	end
+
+	local options = {}
+	local seen = {}
+	for _, row in ipairs(data.rows) do
+		if type(row) == "table" then
+			local value = row[value_index]
+			if value ~= nil and value ~= vim.NIL then
+				local key = vim.json.encode(value)
+				if not seen[key] then
+					seen[key] = true
+					local label = label_index and row[label_index]
+					if label == nil or label == vim.NIL then
+						label = value
+					end
+					table.insert(options, { value = value, label = tostring(label) })
+				end
+			end
+		end
+	end
+	if #options == 0 then
+		return nil, "No values were returned for " .. definition.label .. "."
+	end
+	return options
+end
+
+---Show or clear the dynamic-option loading message.
+---@param loading boolean Whether a dynamic values request is in progress.
+---@return nil
+local function set_options_loading(loading)
+	local chunks = loading and { { "Loading options...", "MoreMsg" } } or {}
+	vim.api.nvim_echo(chunks, false, {})
+end
+
+---Load dynamic options for a parameter from its configured Metabase source.
+---@param definition table Resolved parameter definition.
+---@param callback fun(error_message: string|nil): nil Called when values load or fail.
+---@return nil
+local function load_parameter_options(definition, callback)
+	if definition.options then
+		callback()
+		return
+	end
+
+	if definition.values_source_type == "card" then
+		local config = definition.values_source_config
+		if type(config) ~= "table" or config.card_id == nil or config.card_id == vim.NIL then
+			callback("The dynamic values source is missing a card ID for " .. definition.label .. ".")
+			return
+		end
+
+		set_options_loading(true)
+		M.run_cli({
+			"card",
+			"query",
+			tostring(config.card_id),
+			"--json",
+			"--full",
+			"--max-bytes=1048576",
+		}, nil, function(result)
+			set_options_loading(false)
+			if result.code ~= 0 then
+				callback("Could not load dynamic values for " .. definition.label .. ": "
+					.. cli_failure_message(result, "card query"))
+				return
+			end
+			local response, decode_error = decode_json(result.stdout, "dynamic parameter values")
+			if not response then
+				callback(decode_error)
+				return
+			end
+			local options, options_error = options_from_card_result(definition, response)
+			if not options then
+				callback(options_error)
+				return
+			end
+			definition.options = options
+			callback()
+		end)
+		return
+	end
+
+	local field_ref = definition.field_ref
+	if type(field_ref) == "table" and field_ref[1] == "field" and type(field_ref[2]) == "number" then
+		set_options_loading(true)
+		M.run_cli({ "field", "values", tostring(field_ref[2]), "--json", "--full" }, nil, function(result)
+			set_options_loading(false)
+			if result.code ~= 0 then
+				callback("Could not load dynamic values for " .. definition.label .. ": "
+					.. cli_failure_message(result, "field values"))
+				return
+			end
+			local response, decode_error = decode_json(result.stdout, "dynamic parameter values")
+			if not response then
+				callback(decode_error)
+				return
+			end
+			if type(response.values) ~= "table" then
+				callback("Metabase returned an unexpected dynamic parameter values response.")
+				return
+			end
+			local options = make_parameter_options(response.values)
+			if not options then
+				callback("No values were returned for " .. definition.label .. ".")
+				return
+			end
+			definition.options = options
+			callback()
+		end)
+		return
+	end
+
+	callback()
+end
+
+---Load dynamic options sequentially for all parameters before prompting.
+---@param definitions table[] Resolved parameter definitions.
+---@param index integer Index of the next definition to process.
+---@param callback fun(error_message: string|nil): nil Called after loading finishes.
+---@return nil
+local function load_question_parameter_options(definitions, index, callback)
+	local definition = definitions[index]
+	if not definition then
+		callback()
+		return
+	end
+
+	load_parameter_options(definition, function(error_message)
+		if error_message then
+			callback(error_message)
+			return
+		end
+		load_question_parameter_options(definitions, index + 1, callback)
+	end)
+end
+
+---Prompt for parameter values, using selectors wherever options are available.
+---@param definitions table[] Resolved parameter definitions.
+---@param values table<string, any> Values collected so far.
+---@param index integer Index of the next definition to prompt for.
+---@param callback fun(parameters: table[]): nil Called with completed query parameters.
+---@return nil
+local function prompt_question_parameters(definitions, values, index, callback)
+	local definition = definitions[index]
+	if not definition then
+		callback(build_question_parameters(definitions, values))
+		return
+	end
+
+	if definition.options then
+		vim.ui.select(definition.options, {
+			prompt = definition.label .. ": ",
+			format_item = function(option)
+				return option.label
+			end,
+		}, function(option)
+			if not option then
+				return
+			end
+			values[definition.name] = option.value
+			prompt_question_parameters(definitions, values, index + 1, callback)
+		end)
+		return
+	end
+
+	values[definition.name] = vim.fn.input(definition.label .. ": ", tostring(definition.default or ""))
+	prompt_question_parameters(definitions, values, index + 1, callback)
+end
+
+---Run a saved card query with resolved template-tag parameters.
+---@param card_id string|integer Saved card identifier.
+---@param sql string SQL text associated with the question.
+---@param parameters table[] Metabase query parameter objects.
+---@param profile string Configured mb profile.
+---@return nil
 local function run_saved_question_query(card_id, sql, parameters, profile)
 	local args = {
 		"mb",
@@ -1088,14 +1466,30 @@ function M.run_question(args)
 		return
 	end
 
-	local parameters, parameter_error = resolve_question_parameters(state.card, args or {})
-	if not parameters then
-		notify_error(parameter_error)
+	local definitions, values_or_error = resolve_question_parameters(state.card, args or {}, sql)
+	if not definitions then
+		notify_error(values_or_error)
 		return
 	end
 
 	local profile = tostring(vim.g.metabase_profile or "default")
-	run_saved_question_query(card_id, sql, parameters, profile)
+	---Run the saved question using its resolved parameter values.
+	---@param parameters table[] Metabase query parameter objects.
+	---@return nil
+	local function run(parameters)
+		run_saved_question_query(card_id, sql, parameters, profile)
+	end
+	if #(args or {}) > 0 then
+		run(build_question_parameters(definitions, values_or_error))
+	else
+		load_question_parameter_options(definitions, 1, function(options_error)
+			if options_error then
+				notify_error(options_error)
+				return
+			end
+			prompt_question_parameters(definitions, values_or_error, 1, run)
+		end)
+	end
 end
 
 ---Open the virtual Metabase collection browser in Oil.
