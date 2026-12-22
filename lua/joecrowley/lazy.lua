@@ -13,7 +13,12 @@ require("lazy").setup({
             "debugloop/telescope-undo.nvim",
         },
     },
-    { 'nvim-treesitter/nvim-treesitter', build = ":TSUpdate", branch = "master" },
+    {
+        'nvim-treesitter/nvim-treesitter',
+        branch = 'main',
+        build = ':TSUpdate',
+        lazy = false,
+    },
     --'nvim-treesitter/playground',
     --'p00f/nvim-ts-rainbow',
     'Pocco81/auto-save.nvim',

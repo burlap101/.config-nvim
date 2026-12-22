@@ -1,4 +1,4 @@
-local ts = require('nvim-treesitter.configs')
+local ts = require('nvim-treesitter')
 
 local parsers = {
     -- Neovim & Documentation Essentials
@@ -7,7 +7,7 @@ local parsers = {
 
     -- Web Development & Frontend
     "html", "css", "scss", "javascript", "typescript", "tsx", "jsdoc",
-    "json", "json5", "jsonc", "graphql", "vue", "svelte", "astro",
+    "json", "json5", "graphql", "vue", "svelte", "astro",
     "angular", "prisma", "http",
 
     -- Systems, Compiled & Mobile Languages
@@ -23,19 +23,47 @@ local parsers = {
     -- Data, Config & DevOps
     "yaml", "toml", "xml", "ini", "csv", "tsv", "sql", "dockerfile",
     "terraform", "hcl", "helm", "nix", "just", "nginx", "caddy",
-    "editorconfig", "ssh_config", "tmux", "hyprlang", "kdl",
+    "editorconfig", "ssh_config", "hyprlang", "kdl",
 
     -- Git & Version Control
     "git_config", "git_rebase", "gitattributes", "gitcommit", "gitignore",
 }
 
-ts.setup({
-    highlight = {
-        enable = true,
-        additional_vim_regex_highlighting = true,
-    },
-    indent = { enable = false },
-    rainbow = { enable = true },
-    playground = { enable = true },
-    ensure_installed = parsers,
+ts.setup()
+
+vim.api.nvim_create_user_command('TSInstallConfigured', function()
+    ts.install(parsers, { summary = true })
+end, {
+    desc = 'Install the configured Tree-sitter parsers',
+})
+
+local filetype_aliases = {
+    bash = { 'sh' },
+    c_sharp = { 'cs' },
+    commonlisp = { 'lisp' },
+    git_config = { 'gitconfig' },
+    git_rebase = { 'gitrebase' },
+    javascript = { 'javascriptreact' },
+    tsx = { 'typescriptreact' },
+}
+
+for language, filetypes in pairs(filetype_aliases) do
+    vim.treesitter.language.register(language, filetypes)
+end
+
+vim.api.nvim_create_autocmd('FileType', {
+    pattern = '*',
+    callback = function(event)
+        local language = vim.treesitter.language.get_lang(vim.bo[event.buf].filetype)
+        if not language then
+            return
+        end
+
+        if not vim.list_contains(ts.get_installed(), language) then
+            return
+        end
+
+        vim.treesitter.language.add(language)
+        vim.treesitter.start(event.buf, language)
+    end,
 })

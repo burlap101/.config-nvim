@@ -1,5 +1,4 @@
 local vim = vim
-local tree_sitter = require('nvim-treesitter')
 
 local function proj_path()
 	return vim.fn.expand('%:h')
@@ -10,9 +9,11 @@ local function metals_status()
 end
 
 local function tree_sitter_status()
-	return tree_sitter.statusline({
-		separator = ' 󰁕 '
-	})
+	local ok, parser = pcall(vim.treesitter.get_parser, 0)
+	if not ok then
+		return ''
+	end
+	return parser:lang()
 end
 
 require('lualine').setup {

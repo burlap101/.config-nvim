@@ -69,7 +69,7 @@ require("oil").setup({
 				{},
 				function(_)
 					local ft = vim.api.nvim_get_option_value("filetype", { buf = 0 })
-					if ft ~= "oil" then
+					if ft ~= "oil" and #vim.api.nvim_tabpage_list_wins(0) > 1 then
 						vim.cmd("only")
 					end
 				end
