@@ -1116,6 +1116,23 @@ end, {
 vim.api.nvim_create_user_command("MetabaseBrowse", M.browse, {
 	desc = "Browse Metabase collections and questions in Oil",
 })
+vim.api.nvim_create_user_command("MetabaseOpen", function(opts)
+	local card_id = opts.args
+	local name = "metabase://root/item/card/" .. card_id
+	local bufnr = vim.fn.bufnr(name)
+	if bufnr > 0 then
+		vim.api.nvim_set_current_buf(bufnr)
+		return
+	end
+
+	bufnr = vim.api.nvim_create_buf(true, false)
+	vim.api.nvim_set_current_buf(bufnr)
+	vim.api.nvim_buf_set_name(bufnr, name)
+	M.open_item(bufnr, "card", card_id)
+end, {
+	desc = "Open a Metabase question by card ID in a new buffer",
+	nargs = 1,
+})
 vim.api.nvim_create_user_command("MetabaseReload", function()
 	M.reload_question(vim.api.nvim_get_current_buf())
 end, {
